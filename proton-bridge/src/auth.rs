@@ -87,7 +87,7 @@ impl Auth for AuthClient {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SignonError {
-    /// `not_authorized` or `missing_data` (SignOn::Error type).
+    /// `not_authorized`, `network` or `missing_data` (SignOn::Error type).
     pub code: &'static str,
     pub message: String,
 }
@@ -117,6 +117,16 @@ impl SignonOutcome {
             }),
             ..SignonOutcome::default()
         }
+    }
+
+    /// Only a rejected login may ask the user for new credentials.
+    fn failed(err: &ProtonError, context: &str) -> Self {
+        let code = if err.is_network() {
+            "network"
+        } else {
+            "not_authorized"
+        };
+        Self::error(code, format!("{context}{err}"))
     }
 
     fn result(map: Map<String, Value>) -> Self {
@@ -210,8 +220,7 @@ fn submit_2fa(
             out.log.push("2FA verified, session upgraded".into());
             out
         }
-        Err(e) => captcha(&e, Some(locked))
-            .unwrap_or_else(|| SignonOutcome::error("not_authorized", e.to_string())),
+        Err(e) => captcha(&e, Some(locked)).unwrap_or_else(|| SignonOutcome::failed(&e, "")),
     }
 }
 
@@ -266,11 +275,8 @@ pub fn process(auth: &dyn Auth, data: &Map<String, Value>) -> SignonOutcome {
                 }
                 // Never SRP with the dummy identity secret: that produces
                 // misleading CAPTCHA challenges and needless logins.
-                Err(e) if password.is_empty() || password == "x" => {
-                    return SignonOutcome::error(
-                        "not_authorized",
-                        format!("Session refresh failed: {e}"),
-                    );
+                Err(e) if password.is_empty() || password == "x" || e.is_network() => {
+                    return SignonOutcome::failed(&e, "Session refresh failed: ");
                 }
                 Err(_) => {}
             }
@@ -305,8 +311,7 @@ pub fn process(auth: &dyn Auth, data: &Map<String, Value>) -> SignonOutcome {
                     .push("2FA required, returning locked session".into());
                 out
             }
-            Err(e) => captcha(&e, None)
-                .unwrap_or_else(|| SignonOutcome::error("not_authorized", e.to_string())),
+            Err(e) => captcha(&e, None).unwrap_or_else(|| SignonOutcome::failed(&e, "")),
         }
     })();
     out.log.insert(0, trace);
@@ -322,7 +327,7 @@ pub fn refresh(auth: &dyn Auth, data: &Map<String, Value>) -> SignonOutcome {
     }
     match auth.refresh(&refresh_token, &uid) {
         Ok(tokens) => authenticated(auth, &tokens, &text(data, "UserName"), ""),
-        Err(e) => SignonOutcome::error("not_authorized", e.to_string()),
+        Err(e) => SignonOutcome::failed(&e, ""),
     }
 }
 
@@ -358,6 +363,7 @@ mod tests {
         login_2fa: bool,
         login_captcha: bool,
         refresh_fails: bool,
+        offline: bool,
     }
 
     fn tokens(tag: &str) -> AuthTokens {
@@ -410,7 +416,9 @@ mod tests {
         }
         fn refresh(&self, _: &str, _: &str) -> Result<AuthTokens, ProtonError> {
             self.calls.borrow_mut().push("refresh".into());
-            if self.refresh_fails {
+            if self.offline {
+                Err(ProtonError::Network("no route".into()))
+            } else if self.refresh_fails {
                 Err(ProtonError::Auth("expired".into()))
             } else {
                 Ok(tokens("refresh"))
@@ -437,6 +445,24 @@ mod tests {
         );
         assert_eq!(out.error.unwrap().code, "not_authorized");
         assert_eq!(*fake.calls.borrow(), vec!["refresh"]);
+    }
+
+    #[test]
+    fn test_offline_refresh_is_not_an_auth_failure() {
+        let fake = Fake {
+            offline: true,
+            ..Fake::default()
+        };
+        for secret in ["x", "real"] {
+            let out = process(
+                &fake,
+                &data(json!({"UserName": "u", "Secret": secret, "RefreshToken": "r", "Uid": "i"})),
+            );
+            assert_eq!(out.error.unwrap().code, "network");
+        }
+        let out = refresh(&fake, &data(json!({"RefreshToken": "r", "Uid": "i"})));
+        assert_eq!(out.error.unwrap().code, "network");
+        assert_eq!(*fake.calls.borrow(), vec!["refresh"; 3]);
     }
 
     #[test]

@@ -76,9 +76,11 @@ void ProtonSignonPlugin::run(const QString &mode, const SignOn::SessionData &dat
     }
     if (out.value(QLatin1String("error")).isObject()) {
         const QJsonObject err = out.value(QLatin1String("error")).toObject();
-        const bool missing = err.value(QLatin1String("code")).toString() == QLatin1String("missing_data");
-        emit error(SignOn::Error(missing ? SignOn::Error::MissingData : SignOn::Error::NotAuthorized,
-                                 err.value(QLatin1String("message")).toString()));
+        const QString code = err.value(QLatin1String("code")).toString();
+        const int type = code == QLatin1String("missing_data") ? SignOn::Error::MissingData
+                       : code == QLatin1String("network") ? SignOn::Error::Network
+                       : SignOn::Error::NotAuthorized;
+        emit error(SignOn::Error(type, err.value(QLatin1String("message")).toString()));
         return;
     }
     emit result(SignOn::SessionData(out.value(QLatin1String("result")).toObject().toVariantMap()));

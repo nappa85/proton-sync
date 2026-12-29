@@ -1,4 +1,7 @@
-use crate::{config::SyncConfig, status::SyncStatus};
+use crate::{
+    config::SyncConfig,
+    status::{Failure, SyncStatus},
+};
 use base64::Engine;
 use proton_api::{
     calendar as cal_api, CalendarClient, CalendarEvent, KeysClient, TokenManager, UnlockedKey,
@@ -228,6 +231,7 @@ impl CalendarSyncEngine {
                 self.set_status(SyncStatus {
                     state: "error".into(),
                     error: Some(format!("Calendar sync failed: {e}")),
+                    failure: Some(Failure::from(&e)),
                     ..Default::default()
                 });
             }
@@ -272,6 +276,7 @@ impl CalendarSyncEngine {
         let cals = cal_client.list_calendars()?;
         let mut out = Vec::new();
         let mut query_errors: Vec<String> = Vec::new();
+        let mut network_error = false;
         let mut fetched: Vec<(proton_api::Calendar, Vec<CalendarEvent>)> = Vec::new();
         let now = chrono::Utc::now().timestamp();
         let previous = config
@@ -383,15 +388,23 @@ impl CalendarSyncEngine {
                 }
                 Err(e) => {
                     query_errors.push(format!("{}:{e}", &cal.ID[..8.min(cal.ID.len())]));
+                    // Already retried: the other calendars would only wait
+                    // out the same dead network.
+                    if e.is_network() {
+                        network_error = true;
+                        break;
+                    }
                 }
             }
         }
         // The shim replaces all account notebooks. A partial snapshot would
         // erase events from calendars whose query failed, even if others worked.
         if !query_errors.is_empty() {
-            return Err(proton_api::ProtonError::Api {
-                code: 0,
-                message: format!("Calendar event queries failed: {}", query_errors.join("; ")),
+            let message = format!("Calendar event queries failed: {}", query_errors.join("; "));
+            return Err(if network_error {
+                proton_api::ProtonError::Network(message)
+            } else {
+                proton_api::ProtonError::Api { code: 0, message }
             });
         }
         // Unlock user + address keys (same Token-aware logic as contacts engine).
@@ -512,21 +525,6 @@ impl CalendarSyncEngine {
                         ),
                     });
                 }
-            }
-        }
-        // Account-level calendar settings in full (default reminder sets
-        // may live here rather than per-calendar — one small call/sync).
-        match cal_client.fetch_account_calendar_settings_raw() {
-            Ok((v, status)) => self.set_debug(format!(
-                "account_calendar_settings http{status} {}",
-                proton_api::diag::diag_body(&v)
-            )),
-            Err(e) => {
-                let msg = format!("{e}");
-                self.set_debug(format!(
-                    "account_calendar_settings err:{}",
-                    msg.chars().take(80).collect::<String>()
-                ));
             }
         }
         for (calendar, events) in &fetched {
@@ -1382,7 +1380,10 @@ impl CalendarSyncEngine {
                 Vec::new()
             }
         };
-        let addresses = keys_client.get_addresses().unwrap_or_default();
+        let addresses = match keys_client.get_addresses() {
+            Err(e) if e.is_network() => return Err(e),
+            other => other.unwrap_or_default(),
+        };
         let mut unlocked: Vec<UnlockedKey> = Vec::new();
         let mut address_emails: Vec<String> = Vec::new();
         let mut debug_parts: Vec<String> = Vec::new();

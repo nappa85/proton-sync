@@ -4,7 +4,7 @@
 // verified live) and proton.me/blog/protoncalendar-security-model:
 //   user key -> address key (Token) -> calendar passphrase (per-member armored)
 //   -> calendar keys -> per-event session keys (SharedKeyPacket/CalendarKeyPacket).
-use crate::client::{build_client, API_BASE, APP_VERSION};
+use crate::client::{build_client, RequestExt, API_BASE, APP_VERSION};
 use crate::{crypto::UnlockedKey, models::*, ProtonError, Result};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -61,7 +61,7 @@ impl CalendarClient {
             .header("Authorization", self.auth_header())
             .header("x-pm-uid", &self.uid)
             .header("x-pm-appversion", APP_VERSION)
-            .send()?
+            .send_read()?
             .error_for_status()?;
         let text = resp.text()?;
         let v: serde_json::Value = serde_json::from_str(&text)?;
@@ -95,7 +95,7 @@ impl CalendarClient {
             .header("Authorization", self.auth_header())
             .header("x-pm-uid", &self.uid)
             .header("x-pm-appversion", APP_VERSION)
-            .send()?;
+            .send_read()?;
         if matches!(response.status().as_u16(), 404 | 410 | 501) {
             return Ok(None); // Unsupported or expired cursor: full refresh.
         }
@@ -219,7 +219,7 @@ impl CalendarClient {
             .header("Authorization", self.auth_header())
             .header("x-pm-uid", &self.uid)
             .header("x-pm-appversion", APP_VERSION)
-            .send()?
+            .send_read()?
             .error_for_status()?;
         let v: serde_json::Value = resp.json()?;
         let keys: Vec<CalendarKey> = serde_json::from_value(v["Keys"].clone()).unwrap_or_default();
@@ -237,7 +237,7 @@ impl CalendarClient {
             .header("Authorization", self.auth_header())
             .header("x-pm-uid", &self.uid)
             .header("x-pm-appversion", APP_VERSION)
-            .send()?
+            .send_read()?
             .error_for_status()?;
         let v: serde_json::Value = resp.json()?;
         Ok(serde_json::from_value(v["Passphrase"].clone())?)
@@ -251,7 +251,7 @@ impl CalendarClient {
             .header("Authorization", self.auth_header())
             .header("x-pm-uid", &self.uid)
             .header("x-pm-appversion", APP_VERSION)
-            .send()?
+            .send_read()?
             .error_for_status()?;
         let v: serde_json::Value = resp.json()?;
         let members: Vec<CalendarMember> =
@@ -272,7 +272,7 @@ impl CalendarClient {
             .header("Authorization", self.auth_header())
             .header("x-pm-uid", &self.uid)
             .header("x-pm-appversion", APP_VERSION)
-            .send();
+            .send_read();
         if let Ok(resp) = v2 {
             if resp.status().is_success() {
                 if let Ok(v) = resp.json::<serde_json::Value>() {
@@ -343,26 +343,7 @@ impl CalendarClient {
             .header("Authorization", self.auth_header())
             .header("x-pm-uid", &self.uid)
             .header("x-pm-appversion", APP_VERSION)
-            .send()?;
-        let status = resp.status().as_u16();
-        let body = resp.text().unwrap_or_default();
-        Ok((
-            serde_json::from_str(&body).unwrap_or(serde_json::Value::Null),
-            status,
-        ))
-    }
-
-    /// Raw per-account calendar user settings (`DefaultCalendarID` lives
-    /// here; default reminder sets may too — verified live).
-    pub fn fetch_account_calendar_settings_raw(&self) -> Result<(serde_json::Value, u16)> {
-        self.pacer.wait();
-        let resp = self
-            .client
-            .get(format!("{}/settings/calendar", self.base_url))
-            .header("Authorization", self.auth_header())
-            .header("x-pm-uid", &self.uid)
-            .header("x-pm-appversion", APP_VERSION)
-            .send()?;
+            .send_read()?;
         let status = resp.status().as_u16();
         let body = resp.text().unwrap_or_default();
         Ok((
@@ -472,7 +453,7 @@ impl CalendarClient {
             .header("x-pm-uid", &self.uid)
             .header("x-pm-appversion", APP_VERSION)
             .query(&pairs)
-            .send()?;
+            .send_read()?;
         let status = resp.status().as_u16();
         if std::env::var("LIVE_TRACE").is_ok() {
             let hdrs: Vec<String> = resp
@@ -511,7 +492,7 @@ impl CalendarClient {
                 ("Page", page.to_string()),
                 ("PageSize", CALENDAR_PAGE_SIZE.to_string()),
             ])
-            .send()?
+            .send_read()?
             .error_for_status()?;
         if std::env::var("LIVE_TRACE").is_ok() {
             eprintln!("trace RESP-URL {}", resp.url());
@@ -660,7 +641,7 @@ impl CalendarClient {
             .header("Authorization", self.auth_header())
             .header("x-pm-uid", &self.uid)
             .header("x-pm-appversion", APP_VERSION)
-            .send()?
+            .send_read()?
             .error_for_status()?;
         let v: serde_json::Value = resp.json()?;
         Ok(serde_json::from_value(v["Event"].clone())?)
@@ -691,10 +672,13 @@ impl CalendarClient {
             ];
             let (status, body) = self.fetch_events_raw(cal_id, &params)?;
             if status != 200 {
-                return Err(ProtonError::Auth(format!(
-                    "UID events query failed {status}: {}",
-                    body.chars().take(200).collect::<String>()
-                )));
+                return Err(ProtonError::from_status(
+                    status,
+                    format!(
+                        "UID events query failed {status}: {}",
+                        body.chars().take(200).collect::<String>()
+                    ),
+                ));
             }
             let v: serde_json::Value = serde_json::from_str(&body)?;
             let (evs, more) = Self::parse_complete_events_envelope(&v, page)?;
@@ -734,10 +718,13 @@ impl CalendarClient {
             ];
             let (status, body) = self.fetch_events_raw(cal_id, &params)?;
             if status != 200 {
-                return Err(ProtonError::Auth(format!(
-                    "Untyped events query failed {status}: {}",
-                    body.chars().take(200).collect::<String>()
-                )));
+                return Err(ProtonError::from_status(
+                    status,
+                    format!(
+                        "Untyped events query failed {status}: {}",
+                        body.chars().take(200).collect::<String>()
+                    ),
+                ));
             }
             let v: serde_json::Value = serde_json::from_str(&body)?;
             let (evs, more) = Self::parse_complete_events_envelope(&v, page)?;

@@ -254,13 +254,6 @@ fn main() {
                     Err(e) => eprintln!("diag v1settings TRANSPORT-ERROR: {e}"),
                 }
             }
-            match client.fetch_account_calendar_settings_raw() {
-                Ok((v, st)) => {
-                    let snippet: String = v.to_string().chars().take(600).collect();
-                    eprintln!("diag acctsettings status={st} {snippet}");
-                }
-                Err(e) => eprintln!("diag acctsettings TRANSPORT-ERROR: {e}"),
-            }
             for cal in &cals {
                 let rows = client
                     .list_all_events_untyped(

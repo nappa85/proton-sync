@@ -1,4 +1,4 @@
-use crate::client::{build_client, API_BASE, APP_VERSION};
+use crate::client::{build_client, RequestExt, API_BASE, APP_VERSION};
 use crate::{models::*, ProtonError, Result};
 use serde::Serialize;
 use std::time::Duration;
@@ -51,10 +51,10 @@ impl ContactsClient {
         }
         let body = resp.text().unwrap_or_default();
         let short: String = body.chars().take(1000).collect();
-        Err(ProtonError::Api {
-            code: 0,
-            message: format!("contacts {what} failed {status}: {short}"),
-        })
+        Err(ProtonError::from_status(
+            status.as_u16(),
+            format!("contacts {what} failed {status}: {short}"),
+        ))
     }
 
     /// List contacts with pagination
@@ -70,7 +70,7 @@ impl ContactsClient {
                 ("Page", page.to_string()),
                 ("PageSize", page_size.to_string()),
             ])
-            .send()?
+            .send_read()?
             .error_for_status()?;
         let text = resp.text()?;
         let parsed: ContactsListResponse = serde_json::from_str(&text)?;
@@ -144,7 +144,7 @@ impl ContactsClient {
                 .header("x-pm-uid", &self.uid)
                 .header("x-pm-appversion", APP_VERSION)
                 .query(&[("Page", page), ("PageSize", 50)])
-                .send()?;
+                .send_read()?;
             // Only an explicitly unavailable route permits the older,
             // paced single-contact fallback. Never retry 429/5xx failures
             // as hundreds of individual requests.
@@ -263,7 +263,7 @@ impl ContactsClient {
             .header("Authorization", self.auth_header())
             .header("x-pm-uid", &self.uid)
             .header("x-pm-appversion", APP_VERSION)
-            .send()?
+            .send_read()?
             .error_for_status()?;
         let text = resp.text()?;
         let parsed: serde_json::Value = serde_json::from_str(&text)?;
@@ -287,7 +287,7 @@ impl ContactsClient {
             .header("x-pm-uid", &self.uid)
             .header("x-pm-appversion", APP_VERSION)
             .query(&[("Count", "1")])
-            .send()?
+            .send_read()?
             .error_for_status()?
             .json::<serde_json::Value>()?;
 
@@ -377,7 +377,7 @@ impl ContactsClient {
 /// could collide inside a fast loop).
 pub fn generate_contact_uid() -> String {
     let mut rand = [0u8; 16];
-    if getrandom::getrandom(&mut rand).is_err() {
+    if getrandom::fill(&mut rand).is_err() {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())

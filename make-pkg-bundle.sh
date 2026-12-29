@@ -372,7 +372,7 @@ echo "========================================="
 # --no-deploy (or SKIP_DEPLOY=1) builds everything but skips all ssh/scp
 # contact with the phone.
 SKIP_DEPLOY="${SKIP_DEPLOY:-0}"
-PHONE_IP="192.168.1.124"
+PHONE_IP="192.168.1.122"
 for arg in "$@"; do
     case "$arg" in
         --no-deploy) SKIP_DEPLOY=1 ;;

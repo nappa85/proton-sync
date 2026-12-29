@@ -1,4 +1,4 @@
-use crate::client::{build_client, API_BASE, APP_VERSION};
+use crate::client::{build_client, RequestExt, API_BASE, APP_VERSION};
 use crate::{AuthTokens, CaptchaChallenge, ProtonError, Result};
 use num_bigint::BigUint;
 use serde::{Deserialize, Serialize};
@@ -155,32 +155,7 @@ impl AuthClient {
     }
 
     pub fn refresh(&self, refresh_token: &str, uid: &str) -> Result<AuthTokens> {
-        let resp = self
-            .client
-            .post(format!("{}/auth/v4/refresh", self.base_url))
-            .header("x-pm-appversion", APP_VERSION)
-            .header("x-pm-uid", uid)
-            .json(&RefreshRequest {
-                GrantType: "refresh_token".to_string(),
-                RefreshToken: refresh_token.to_string(),
-            })
-            .send()?;
-
-        let status = resp.status();
-        let body = resp.text()?;
-
-        if !status.is_success() {
-            return Err(ProtonError::Auth(format!(
-                "Refresh POST failed {status}: {body}"
-            )));
-        }
-
-        let refresh_resp: RefreshResponse = serde_json::from_str(&body)?;
-        Ok(AuthTokens {
-            access_token: refresh_resp.AccessToken,
-            refresh_token: refresh_resp.RefreshToken,
-            uid: refresh_resp.UID,
-        })
+        Ok(self.refresh_verbose(refresh_token, uid)?.0)
     }
 
     /// Refresh variant that also returns the granted scope info, for
@@ -200,15 +175,20 @@ impl AuthClient {
                 GrantType: "refresh_token".to_string(),
                 RefreshToken: refresh_token.to_string(),
             })
-            .send()?;
+            // The refresh token rotates: a repeat of a request the server
+            // already processed would present a spent token.
+            .send_once()?;
 
         let status = resp.status();
         let body = resp.text()?;
 
         if !status.is_success() {
-            return Err(ProtonError::Auth(format!(
-                "Refresh POST failed {status}: {body}"
-            )));
+            let message = format!("Refresh POST failed {status}: {body}");
+            return Err(if crate::error::is_unavailable(status.as_u16()) {
+                ProtonError::Network(message)
+            } else {
+                ProtonError::Auth(message)
+            });
         }
 
         let refresh_resp: RefreshResponse = serde_json::from_str(&body)?;
@@ -866,7 +846,7 @@ fn generate_random_below(max: &BigUint, byte_len: usize) -> BigUint {
     let lower = BigUint::from(u64::MAX);
     loop {
         let mut buf = vec![0u8; byte_len];
-        getrandom::getrandom(&mut buf).expect("RNG");
+        getrandom::fill(&mut buf).expect("RNG");
         let val = BigUint::from_bytes_be(&buf);
         if val < *max && val > lower {
             return val;

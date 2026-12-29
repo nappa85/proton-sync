@@ -10,7 +10,8 @@
 use crate::{ProtonError, Result, UnlockedKey};
 use sequoia_openpgp::{
     armor,
-    serialize::stream::{Armorer, Encryptor2, LiteralWriter, Message, Recipient, Signer},
+    serialize::stream::{Armorer, Encryptor, LiteralWriter, Message, Recipient, Signer},
+    types::Features,
 };
 use std::io::Write;
 
@@ -44,14 +45,19 @@ fn seal_with_pair(
     enc_pair: &sequoia_openpgp::crypto::KeyPair,
     sign_pair: &sequoia_openpgp::crypto::KeyPair,
 ) -> Result<(String, String)> {
-    let recipient = Recipient::from(enc_pair.public());
+    // SEIPDv1 only: other Proton clients must be able to read the card.
+    let recipient = Recipient::new(
+        Features::empty().set_seipdv1(),
+        enc_pair.public().key_handle(),
+        enc_pair.public(),
+    );
     let mut buf = Vec::new();
     let message = Message::new(&mut buf);
     let message = Armorer::new(message)
         .kind(armor::Kind::Message)
         .build()
         .map_err(|e| ProtonError::Crypto(format!("seal armorer: {e}")))?;
-    let message = Encryptor2::for_recipients(message, vec![recipient])
+    let message = Encryptor::for_recipients(message, vec![recipient])
         .build()
         .map_err(|e| ProtonError::Crypto(format!("seal encryptor: {e}")))?;
     let mut literal = LiteralWriter::new(message)
@@ -73,6 +79,7 @@ fn seal_with_pair(
         .build()
         .map_err(|e| ProtonError::Crypto(format!("seal sig armorer: {e}")))?;
     let mut signer = Signer::new(sig_message, signer)
+        .map_err(|e| ProtonError::Crypto(format!("seal signer: {e}")))?
         .detached()
         .build()
         .map_err(|e| ProtonError::Crypto(format!("seal signer: {e}")))?;

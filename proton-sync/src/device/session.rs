@@ -10,6 +10,7 @@ use super::calendar as cal;
 use super::contacts as con;
 use super::settings::{Settings, SettingsPatch};
 use crate::calendar::CalendarSyncEngine;
+use crate::status::Failure;
 use crate::{SyncConfig, SyncEngine};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -88,9 +89,10 @@ pub struct Notice {
 pub struct Finish {
     pub ok: bool,
     pub message: String,
-    /// Report as an authentication failure (Settings then offers to update
-    /// the credentials) instead of an internal error.
-    pub auth_failure: bool,
+    /// Set when not `ok`. Only `auth` makes Settings offer to update the
+    /// credentials.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<Failure>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -117,11 +119,19 @@ impl Outcome {
         });
     }
 
-    fn finish(&mut self, ok: bool, message: impl Into<String>, auth_failure: bool) {
+    fn succeed(&mut self, message: impl Into<String>) {
         self.result = Some(Finish {
-            ok,
+            ok: true,
             message: message.into(),
-            auth_failure,
+            failure: None,
+        });
+    }
+
+    fn fail(&mut self, message: impl Into<String>, failure: Failure) {
+        self.result = Some(Finish {
+            ok: false,
+            message: message.into(),
+            failure: Some(failure),
         });
     }
 }
@@ -209,7 +219,7 @@ impl Session {
             Err(e) => {
                 let mut out = Outcome::default();
                 out.log.push(format!("Malformed shim input: {e}"));
-                out.finish(false, "Internal error", false);
+                out.fail("Internal error", Failure::Internal);
                 out
             }
         };
@@ -267,7 +277,7 @@ impl Session {
                 }
                 out.log
                     .push("Unexpected shim input for this sync stage".into());
-                out.finish(false, "Internal error", false);
+                out.fail("Internal error", Failure::Internal);
                 out
             }
         }
@@ -289,7 +299,7 @@ impl Session {
         if flag("CaptchaRequired") {
             let msg = "Proton human verification required – please update credentials in Settings → Proton";
             out.log.push(msg.into());
-            out.finish(false, msg, true);
+            out.fail(msg, Failure::Auth);
             return out;
         }
         // The sync plugin runs without UI: a locked 2FA session needs the
@@ -297,11 +307,7 @@ impl Session {
         if flag("TwoFARequired") {
             out.log
                 .push("2FA required but no UI allowed in sync session".into());
-            out.finish(
-                false,
-                "Two-factor authentication required – please update credentials in Settings → Proton and enter OTP code",
-                true,
-            );
+            out.fail("Two-factor authentication required – please update credentials in Settings → Proton and enter OTP code", Failure::Auth);
             return out;
         }
         let account = self.account.clone();
@@ -337,7 +343,7 @@ impl Session {
             },
         ));
         if access_token.is_empty() && refresh_token.is_empty() {
-            out.finish(false, "No auth tokens received", true);
+            out.fail("No auth tokens received", Failure::Auth);
             return out;
         }
         let non_empty = |s: String| (!s.is_empty()).then_some(s);
@@ -651,7 +657,7 @@ impl Session {
                     "Proton Contacts needs verification",
                     format!("{msg} – open Settings → Accounts → Proton, update credentials and enter your one-time code"),
                 );
-                out.finish(false, msg, true);
+                out.fail(msg, Failure::Auth);
             }
             state => {
                 let msg = if error.is_empty() {
@@ -665,7 +671,7 @@ impl Session {
                 // creates exist (re-list failed after successful POSTs).
                 self.persist_pending(con::PENDING, &pending, out);
                 out.notice("Proton Contacts sync failed", msg.clone());
-                out.finish(false, msg, true);
+                out.fail(msg, status.failure.unwrap_or(Failure::Internal));
             }
         }
     }
@@ -723,7 +729,7 @@ impl Session {
                 out.log.push(format!("Calendar sync error: {msg}"));
                 self.persist_pending(cal::PENDING, &pending, out);
                 out.notice("Proton Calendar sync failed", msg.clone());
-                out.finish(false, msg, true);
+                out.fail(msg, status.failure.unwrap_or(Failure::Internal));
             }
         }
     }
@@ -737,14 +743,14 @@ impl Session {
                     "Proton Contacts sync failed",
                     "Failed to write contacts to phone",
                 );
-                out.finish(false, "Failed to write contacts", false);
+                out.fail("Failed to write contacts", Failure::Internal);
             }
             Kind::Calendar => {
                 out.notice(
                     "Proton Calendar sync failed",
                     "Failed to write events to phone",
                 );
-                out.finish(false, "Failed to write calendar events", false);
+                out.fail("Failed to write calendar events", Failure::Internal);
             }
         }
     }
@@ -832,7 +838,7 @@ impl Session {
         out.settings.merge(patch);
         out.log.extend(log);
         self.persist_pending(con::PENDING, &json_map(&done.pending), &mut out);
-        out.finish(true, "Sync completed", false);
+        out.succeed("Sync completed");
         out
     }
 
@@ -868,7 +874,7 @@ impl Session {
             out.settings
                 .set(&self.account, cal::SNAPSHOT, done.snapshot.clone());
         }
-        out.finish(true, "Calendar sync completed", false);
+        out.succeed("Calendar sync completed");
         out
     }
 }
@@ -887,7 +893,7 @@ mod tests {
     fn test_captcha_and_2fa_fail_without_engine() {
         let mut s = Session::new(Kind::Contacts, "1");
         let out = begin(&mut s, json!({"CaptchaRequired": true}), json!({}));
-        assert_eq!(out["result"]["auth_failure"], true);
+        assert_eq!(out["result"]["failure"], "auth");
         let mut s = Session::new(Kind::Calendar, "1");
         let out = begin(&mut s, json!({"TwoFARequired": "true"}), json!({}));
         assert!(out["result"]["message"]
@@ -1060,6 +1066,41 @@ mod tests {
         assert_eq!(s.settings.get("1", "refresh_token"), "rt");
         assert!(!s.settings.get("1", cal::SNAPSHOT).is_empty());
         let _held = guards;
+    }
+
+    /// Only a rejected session may ask the user for credentials.
+    #[test]
+    fn test_failure_kind_follows_the_cause() {
+        for (status, expected) in [(503, "network"), (401, "auth"), (422, "internal")] {
+            for kind in [Kind::Calendar, Kind::Contacts] {
+                let mut server = mockito::Server::new();
+                let _all = server
+                    .mock("GET", mockito::Matcher::Any)
+                    .with_status(status)
+                    .with_body("{}")
+                    .create();
+                let mut s = Session::new(kind, "1");
+                s.set_api_base_url(&server.url());
+                step(
+                    &mut s,
+                    json!({"begin": {"credentials": {"UserName": "u", "AccessToken": "at", "RefreshToken": "rt", "Uid": "uid"}}}),
+                );
+                let data = match kind {
+                    Kind::Calendar => json!({"notebooks": [], "events": []}),
+                    Kind::Contacts => json!([]),
+                };
+                let mut out = step(&mut s, json!({"local": {"ok": true, "data": data}}));
+                for _ in 0..200 {
+                    if out["request"]["kind"] != "poll" {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    out = step(&mut s, json!({"poll": {}}));
+                }
+                assert_eq!(out["result"]["ok"], false, "{out}");
+                assert_eq!(out["result"]["failure"], expected, "{kind:?} {out}");
+            }
+        }
     }
 
     #[test]

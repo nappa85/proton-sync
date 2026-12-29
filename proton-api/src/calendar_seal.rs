@@ -22,7 +22,7 @@ use sequoia_openpgp::{
     packet::{pkesk::PKESK3, Packet},
     parse::Parse,
     serialize::{
-        stream::{Armorer, Encryptor2, LiteralWriter, Message, Signer},
+        stream::{Armorer, Encryptor, LiteralWriter, Message, Signer},
         Serialize,
     },
     types::SymmetricAlgorithm,
@@ -52,7 +52,8 @@ pub fn extract_session_key(
         };
         for cal_key in cal_keys.iter_mut() {
             for pair in cal_key.keypairs.iter_mut() {
-                if let Some((algo, sk)) = pkesk.decrypt(pair, None) {
+                // v3 key packets always name the cipher; v6 ones do not.
+                if let Some((Some(algo), sk)) = pkesk.decrypt(pair, None) {
                     return Ok((algo, sk));
                 }
             }
@@ -75,7 +76,7 @@ pub fn encrypt_with_session_key(
 ) -> Result<Vec<u8>> {
     let mut buf = Vec::new();
     let message = Message::new(&mut buf);
-    let message = Encryptor2::with_session_key(message, algo, session_key.clone())
+    let message = Encryptor::with_session_key(message, algo, session_key.clone())
         .map_err(|e| ProtonError::Crypto(format!("seal encryptor: {e}")))?;
     let message = message
         .build()
@@ -98,7 +99,7 @@ pub fn fresh_session_key() -> Result<SessionKey> {
     let size = SEAL_CIPHER
         .key_size()
         .map_err(|e| ProtonError::Crypto(format!("cipher key size: {e}")))?;
-    Ok(SessionKey::new(size))
+    SessionKey::new(size).map_err(|e| ProtonError::Crypto(format!("session key: {e}")))
 }
 
 /// Encrypt a session key to the calendar public key → bare PKESK bytes
@@ -138,6 +139,7 @@ pub fn detached_sign(plain: &[u8], signer: &mut KeyPair) -> Result<String> {
         .map_err(|e| ProtonError::Crypto(format!("seal armorer: {e}")))?;
     let pair = signer.clone();
     let mut signer = Signer::new(message, pair)
+        .map_err(|e| ProtonError::Crypto(format!("seal signer: {e}")))?
         .detached()
         .build()
         .map_err(|e| ProtonError::Crypto(format!("seal signer: {e}")))?;

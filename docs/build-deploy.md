@@ -16,7 +16,10 @@
 Cross target is `aarch64-unknown-linux-gnu` (not musl — musl embeds its own
 libc and crashes the oopp-runner). Linker `aarch64-linux-gnu-gcc`
 (`.cargo/config.toml`, `Dockerfile.build` `proton-build-env` image).
-Rust TLS is rustls-only (`reqwest` `rustls-tls`, sequoia `crypto-rust`).
+Rust TLS is rustls-only (`reqwest` `rustls-no-provider` with a ring +
+bundled-webpki-roots config built in `proton-api/src/client.rs`; plain
+`rustls` would add the aws-lc C build), sequoia uses `crypto-rust`.
+`Cargo.lock` is committed so local and CI builds use the same versions.
 SDK sysroot glibc 2.35 vs phone 2.41 is forward-compatible.
 
 ## make-pkg-bundle.sh

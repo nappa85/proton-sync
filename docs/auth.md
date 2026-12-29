@@ -97,7 +97,12 @@ DerivedPasswords}` plus `result()` with the same map (never `Secret` or
 `Password`). Result shapes: success (blob + `UserName`);
 `{TwoFARequired: true, AccessToken, RefreshToken, Uid}` (locked, not
 stored); `{CaptchaRequired: true, CaptchaUrl, CaptchaMethods}` (nothing
-stored); otherwise `NotAuthorized`/`MissingData`.
+stored); otherwise `NotAuthorized`/`MissingData`, or `Network` when the
+server could not be reached (never a reason to ask for credentials).
+
+Reads are retried up to twice on transport failures. A token refresh is
+retried only when no connection was established: the refresh token rotates,
+so repeating a request the server may have processed would burn it.
 
 ## QML agents (`ui/proton.qml`, `ui/proton-update.qml`)
 

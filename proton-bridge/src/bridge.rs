@@ -85,7 +85,7 @@ mod tests {
         let text = unsafe { CStr::from_ptr(out) }
             .to_string_lossy()
             .into_owned();
-        assert!(text.contains("\"auth_failure\":true"), "{text}");
+        assert!(text.contains("\"failure\":\"auth\""), "{text}");
         proton_string_free(out);
         proton_sync_free(sync);
     }

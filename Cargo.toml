@@ -20,10 +20,14 @@ clippy.pedantic = "warn"
 thiserror = "2"
 serde = { version = "1", features = ["derive"], default-features = false }
 serde_json = "1"
-# Use rustls only (no native-tls/openssl) for cross-compile friendliness; host aarch64 cross via proton-build-env lacks openssl headers
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "blocking"] }
+# Use rustls only (no native-tls/openssl) for cross-compile friendliness; host aarch64 cross via proton-build-env lacks openssl headers.
+# "rustls-no-provider": reqwest's plain "rustls" pulls in aws-lc (C/cmake build) and the system trust store;
+# proton-api passes its own rustls config (ring + bundled webpki roots) instead.
+reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls-no-provider", "blocking"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+http = "1"
 tokio = { version = "1", features = ["full"] }
-vcf = "0.2"
 # Use pure Rust crypto backend for cross-compile friendliness (avoid nettle/openssl C headers needed for aarch64)
 # Original default is crypto-nettle which needs nettle-dev for aarch64 cross (not present in proton-build-env)
 # crypto-rust is experimental + variable-time, requires both allow flags.
@@ -31,8 +35,8 @@ vcf = "0.2"
 # Acceptable for a contacts/calendar sync client on mobile (no key-server
 # scenario), but must be revisited if ever handling live key generation or
 # interactive authentication on multi-tenant hosts.
-sequoia-openpgp = { version = "1.20", default-features = false, features = ["crypto-rust", "allow-experimental-crypto", "allow-variable-time-crypto"] }
-cbindgen = "0.28"
+sequoia-openpgp = { version = "2.6", default-features = false, features = ["crypto-rust", "allow-experimental-crypto", "allow-variable-time-crypto"] }
+cbindgen = "0.29"
 
 [profile.release]
 strip = true

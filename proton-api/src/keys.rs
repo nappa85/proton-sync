@@ -1,4 +1,4 @@
-use crate::client::{build_client, API_BASE, APP_VERSION};
+use crate::client::{build_client, RequestExt, API_BASE, APP_VERSION};
 use crate::{models::*, Result};
 use base64::Engine;
 use std::collections::HashMap;
@@ -41,7 +41,7 @@ impl KeysClient {
             .header("Authorization", self.auth_header())
             .header("x-pm-uid", &self.uid)
             .header("x-pm-appversion", APP_VERSION)
-            .send()?
+            .send_read()?
             .error_for_status()?;
         let text = resp.text()?;
         let parsed: serde_json::Value = serde_json::from_str(&text)?;
@@ -57,7 +57,7 @@ impl KeysClient {
             .header("Authorization", self.auth_header())
             .header("x-pm-uid", &self.uid)
             .header("x-pm-appversion", APP_VERSION)
-            .send()?
+            .send_read()?
             .error_for_status()?;
         let text = resp.text()?;
         let parsed: serde_json::Value = serde_json::from_str(&text)?;
@@ -73,7 +73,7 @@ impl KeysClient {
             .header("Authorization", self.auth_header())
             .header("x-pm-uid", &self.uid)
             .header("x-pm-appversion", APP_VERSION)
-            .send()?;
+            .send_read()?;
         let status = resp.status();
         let text = resp.text()?;
         if !status.is_success() {

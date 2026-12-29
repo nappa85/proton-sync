@@ -298,6 +298,11 @@ void ProtonSyncPlugin::onSignOnResponse(const SignOn::SessionData &data)
 void ProtonSyncPlugin::onSignOnError(const SignOn::Error &signOnError)
 {
     proton_log(QStringLiteral("SignOn error type=%1 msg=%2").arg(signOnError.type()).arg(signOnError.message()));
+    if (signOnError.type() == SignOn::Error::Network || signOnError.type() == SignOn::Error::NoConnection) {
+        emit error(getProfileName(), QStringLiteral("Connection failed: ") + signOnError.message(),
+                   Buteo::SyncResults::CONNECTION_ERROR);
+        return;
+    }
     emit error(getProfileName(), QStringLiteral("Authentication failed: ") + signOnError.message(),
                Buteo::SyncResults::AUTHENTICATION_FAILURE);
 }
@@ -380,10 +385,11 @@ void ProtonSyncPlugin::finish(const QJsonObject &result)
     if (result.value(QLatin1String("ok")).toBool()) {
         emit success(getProfileName(), message);
     } else {
+        const QString failure = result.value(QLatin1String("failure")).toString();
         emit error(getProfileName(), message,
-                   result.value(QLatin1String("auth_failure")).toBool()
-                       ? Buteo::SyncResults::AUTHENTICATION_FAILURE
-                       : Buteo::SyncResults::INTERNAL_ERROR);
+                   failure == QLatin1String("auth") ? Buteo::SyncResults::AUTHENTICATION_FAILURE
+                   : failure == QLatin1String("network") ? Buteo::SyncResults::CONNECTION_ERROR
+                   : Buteo::SyncResults::INTERNAL_ERROR);
     }
 }
 

@@ -37,7 +37,6 @@ pub fn derive_mailbox_password(password: &[u8], key_salt_b64: &str) -> Result<Ve
 
 pub struct UnlockedKey {
     pub keypairs: Vec<sequoia_openpgp::crypto::KeyPair>,
-    fingerprints: Vec<sequoia_openpgp::Fingerprint>,
 }
 
 impl UnlockedKey {
@@ -46,22 +45,17 @@ impl UnlockedKey {
             .map_err(|e| ProtonError::Crypto(format!("Parse key: {e}")))?;
 
         let mut keypairs = Vec::new();
-        let mut fingerprints = Vec::new();
 
         for ka in cert.keys().secret() {
             let mut key = ka.key().clone();
-            let pk_algo = key.pk_algo();
-            if key.secret().is_encrypted()
-                && key
-                    .secret_mut()
-                    .decrypt_in_place(pk_algo, &Password::from(passphrase.to_vec()))
-                    .is_err()
-            {
-                continue;
+            if key.secret().is_encrypted() {
+                key = match key.decrypt_secret(&Password::from(passphrase.to_vec())) {
+                    Ok(key) => key,
+                    Err(_) => continue,
+                };
             }
             match key.into_keypair() {
                 Ok(pair) => {
-                    fingerprints.push(ka.fingerprint());
                     keypairs.push(pair);
                 }
                 Err(_) => continue,
@@ -74,10 +68,7 @@ impl UnlockedKey {
             ));
         }
 
-        Ok(Self {
-            keypairs,
-            fingerprints,
-        })
+        Ok(Self { keypairs })
     }
 
     pub fn from_bytes(bytes: &[u8], passphrase: &[u8]) -> Result<Self> {
@@ -85,22 +76,17 @@ impl UnlockedKey {
             Cert::from_bytes(bytes).map_err(|e| ProtonError::Crypto(format!("Parse key: {e}")))?;
 
         let mut keypairs = Vec::new();
-        let mut fingerprints = Vec::new();
 
         for ka in cert.keys().secret() {
             let mut key = ka.key().clone();
-            let pk_algo = key.pk_algo();
-            if key.secret().is_encrypted()
-                && key
-                    .secret_mut()
-                    .decrypt_in_place(pk_algo, &Password::from(passphrase.to_vec()))
-                    .is_err()
-            {
-                continue;
+            if key.secret().is_encrypted() {
+                key = match key.decrypt_secret(&Password::from(passphrase.to_vec())) {
+                    Ok(key) => key,
+                    Err(_) => continue,
+                };
             }
             match key.into_keypair() {
                 Ok(pair) => {
-                    fingerprints.push(ka.fingerprint());
                     keypairs.push(pair);
                 }
                 Err(_) => continue,
@@ -113,10 +99,7 @@ impl UnlockedKey {
             ));
         }
 
-        Ok(Self {
-            keypairs,
-            fingerprints,
-        })
+        Ok(Self { keypairs })
     }
 }
 
@@ -135,21 +118,20 @@ impl<'a> VerificationHelper for Helper<'a> {
 }
 
 impl<'a> DecryptionHelper for Helper<'a> {
-    fn decrypt<D>(
+    fn decrypt(
         &mut self,
         pkesks: &[sequoia_openpgp::packet::PKESK],
         _skesks: &[sequoia_openpgp::packet::SKESK],
         sym_algo: Option<SymmetricAlgorithm>,
-        mut decrypt: D,
-    ) -> sequoia_openpgp::Result<Option<sequoia_openpgp::Fingerprint>>
-    where
-        D: FnMut(SymmetricAlgorithm, &SessionKey) -> bool,
-    {
+        decrypt: &mut dyn FnMut(Option<SymmetricAlgorithm>, &SessionKey) -> bool,
+    ) -> sequoia_openpgp::Result<Option<Cert>> {
         for pkesk in pkesks {
-            for (i, pair) in self.key.keypairs.iter_mut().enumerate() {
+            for pair in &mut self.key.keypairs {
                 if let Some((algo, session_key)) = pkesk.decrypt(pair, sym_algo) {
                     decrypt(algo, &session_key);
-                    return Ok(Some(self.key.fingerprints[i].clone()));
+                    // The recipient cert only feeds signature checks on
+                    // intended recipients, which this helper never makes.
+                    return Ok(None);
                 }
             }
         }

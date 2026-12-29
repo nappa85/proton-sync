@@ -1,4 +1,7 @@
-use crate::{config::SyncConfig, status::SyncStatus};
+use crate::{
+    config::SyncConfig,
+    status::{Failure, SyncStatus},
+};
 
 use base64::Engine;
 use proton_api::{
@@ -139,6 +142,7 @@ impl SyncEngine {
             total_contacts: 0,
             synced_contacts: 0,
             error: None,
+            failure: None,
             last_sync: None,
         });
 
@@ -148,6 +152,7 @@ impl SyncEngine {
             self.set_status(SyncStatus {
                 state: "error".into(),
                 error: Some("Username is required".into()),
+                failure: Some(Failure::Auth),
                 ..Default::default()
             });
             return;
@@ -174,11 +179,16 @@ impl SyncEngine {
             Ok(keys) => keys,
             Err(e) => {
                 eprintln!("Key unlock failed (will sync without decryption): {e}");
+                let failure = Failure::from(&e);
+                let advice = if failure == Failure::Auth {
+                    " – re-enter credentials in Settings → Proton"
+                } else {
+                    ""
+                };
                 self.set_status(SyncStatus {
                     state: "error".into(),
-                    error: Some(format!(
-                        "Key unlock failed: {e} – re-enter credentials in Settings → Proton"
-                    )),
+                    error: Some(format!("Key unlock failed: {e}{advice}")),
+                    failure: Some(failure),
                     ..Default::default()
                 });
                 *lock_or_recover(&self.decrypt_errors) = 1;
@@ -195,6 +205,7 @@ impl SyncEngine {
                 self.set_status(SyncStatus {
                     state: "error".into(),
                     error: Some("Failed to unlock any Proton keys – password changed or new key requires re-authentication. Update credentials in Settings → Proton.".into()),
+                    failure: Some(Failure::Auth),
                     ..Default::default()
                 });
                 *lock_or_recover(&self.decrypt_errors) = 1;
@@ -230,6 +241,7 @@ impl SyncEngine {
                         self.set_status(SyncStatus {
                             state: "error".into(),
                             error: Some(format!("Contacts upsync upload failed: {e}")),
+                            failure: Some(Failure::from(&e)),
                             ..Default::default()
                         });
                         return;
@@ -439,6 +451,7 @@ impl SyncEngine {
                         error: Some(format!(
                             "{skipped} contact(s) skipped (decryption failed, key may have rotated)"
                         )),
+                        failure: None,
                         last_sync: Some(chrono::Utc::now().to_rfc3339()),
                     });
                 } else {
@@ -448,6 +461,7 @@ impl SyncEngine {
                         total_contacts: total,
                         synced_contacts: total,
                         error: None,
+                        failure: None,
                         last_sync: Some(chrono::Utc::now().to_rfc3339()),
                     });
                 }
@@ -456,6 +470,7 @@ impl SyncEngine {
                 self.set_status(SyncStatus {
                     state: "error".into(),
                     error: Some(format!("Fetch failed: {e}")),
+                    failure: Some(Failure::from(&e)),
                     ..Default::default()
                 });
             }
@@ -792,6 +807,9 @@ impl SyncEngine {
                     self.contacts_client = Some(Self::contacts_client_for(config, token, uid));
                     return Ok(());
                 }
+                // A network failure says nothing about the token, and without
+                // a password there is no other login to fall back to.
+                Err(e) if e.is_network() || config.password.is_empty() => return Err(e),
                 Err(_) => {
                     drop(tm);
                     tm = lock_or_recover(&self.token_manager);
@@ -1353,6 +1371,7 @@ impl SyncEngine {
             total_contacts: total,
             synced_contacts: 0,
             error: None,
+            failure: None,
             last_sync: None,
         });
 
@@ -1462,6 +1481,7 @@ impl SyncEngine {
             SyncStatus {
                 state: "error".into(),
                 error: Some(format!("Auth failed: {err}")),
+                failure: Some(Failure::from(err)),
                 ..Default::default()
             }
         }

@@ -56,8 +56,9 @@ shows the notices, then answers the request:
 | `poll` | wait `after_ms` (engine runs on a Rust thread) | `{"poll": {}}` |
 | `write` | execute the write plan (refs index the last dump) | `{"written": {ok, data}}` |
 
-A `result` (`{ok, message, auth_failure}`) ends the run with Buteo
-`success` or `error` (`AUTHENTICATION_FAILURE` / `INTERNAL_ERROR`). The
+A `result` (`{ok, message, failure?}`) ends the run with Buteo
+`success` or `error`: `failure` `auth` → `AUTHENTICATION_FAILURE`, `network`
+→ `CONNECTION_ERROR`, `internal` → `INTERNAL_ERROR`. The
 run starts with `{"begin": {credentials: <SignOn session map>, settings:
 <every QSettings group>}}`.
 - Client profile `proton` (`buteo-profiles/client/proton-contacts.xml`);

@@ -10,7 +10,7 @@ x-pm-appversion`.
 | `GET` | `/calendar/v1` | List calendars |
 | `GET` | `/calendar/v1/{id}/keys`, `/passphrase`, `/members` | Keys / member passphrases / members (v1 fallbacks) |
 | `GET` | `/calendar/v2/{id}/bootstrap` | Keys + passphrase + members + settings in one call (list stays v1); empty/`{}` `CalendarSettings` falls back to v1 |
-| `GET` | `/calendar/v1/{id}/settings`, `/settings/calendar` | Per-calendar defaults / account view prefs |
+| `GET` | `/calendar/v1/{id}/settings` | Per-calendar defaults |
 | `GET` | `/calendar/v1/{id}/events?Type&Start&End&Timezone&Page&PageSize` | Typed windowed page (`Timezone` mandatory, `"UTC"` neutral; without it: 400 code 2000) |
 | `GET` | `…/events?UID&Page&PageSize` | Server-side UID filter (no window) |
 | `GET` | `…/events?Page&PageSize` | Untyped listing (no `Type`) |
