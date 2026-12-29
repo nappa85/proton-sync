@@ -2062,7 +2062,7 @@ dependencies = [
 
 [[package]]
 name = "proton-api"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.23.1",
  "bcrypt",
@@ -2086,7 +2086,7 @@ dependencies = [
 
 [[package]]
 name = "proton-bridge"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "cbindgen",
  "proton-api",
@@ -2097,7 +2097,7 @@ dependencies = [
 
 [[package]]
 name = "proton-sync"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.23.1",
  "chrono",

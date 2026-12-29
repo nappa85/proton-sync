@@ -1,6 +1,6 @@
 Name:           sailfish-account-proton
 Summary:        Proton account provider for SailfishOS
-Version:        0.2.0
+Version:        0.2.1
 Release:        1
 License:        GPL-3.0-or-later
 URL:            https://github.com/nappa85/proton-bridge
@@ -78,6 +78,11 @@ install -m 0644 translations/*.qm \
 # %{_datadir}/icons/hicolor/*/apps/proton.png
 
 %changelog
+* Tue Dec 29 2026 Marco Napetti <marco.napetti@proton.me> - 0.2.1-1
+- Report connection failures as such instead of asking for new credentials
+- Retry interrupted downloads; log the underlying cause of network errors
+- Drop the calendar settings request Proton no longer supports
+- Update all dependencies, including security fixes
 * Wed Nov 11 2026 Marco Napetti <marco.napetti@proton.me> - 0.2.0-1
 - Move sync logic from the C++ shims to Rust; incremental local writes instead of delete-and-recreate
 * Sat Oct 1 2026 Marco Napetti <marco.napetti@proton.me> - 0.1.3-1
